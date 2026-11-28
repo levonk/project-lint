@@ -713,7 +713,7 @@ if [ -z "$STAGED_FILES" ]; then
 fi
 
 # Run project-lint
-"$PROJECT_LINT_BIN" lint --fix --dry-run
+"$PROJECT_LINT_BIN" lint --dry-run
 LINT_EXIT_CODE=$?
 
 if [ $LINT_EXIT_CODE -ne 0 ]; then
@@ -746,7 +746,7 @@ exit 0
 # Run full project-lint check
 echo "Running project-lint pre-push checks..."
 
-"$PROJECT_LINT_BIN" lint --fix --dry-run
+"$PROJECT_LINT_BIN" lint --dry-run
 LINT_EXIT_CODE=$?
 
 if [ $LINT_EXIT_CODE -ne 0 ]; then
@@ -810,7 +810,7 @@ jobs:
 
     - name: Run project-lint
       run: |
-        ./target/release/project-lint lint --fix --dry-run
+        ./target/release/project-lint lint --dry-run
 
     - name: Run project-lint with stats
       run: |
@@ -840,7 +840,7 @@ jobs:
 
     - name: Run security scan
       run: |
-        ./target/release/project-lint lint --fix --dry-run
+        ./target/release/project-lint lint --dry-run
 
     - name: Check for security issues
       run: |
@@ -885,7 +885,7 @@ jobs:
     - name: Run project-lint on changed files
       run: |
         if [ -n "${{ steps.changed-files.outputs.changed_files }}" ]; then
-          ./target/release/project-lint lint --fix --dry-run
+          ./target/release/project-lint lint --dry-run
         else
           echo "No files changed"
         fi
@@ -941,7 +941,7 @@ lint:
     - rustup component add rustfmt clippy
   script:
     - cargo build --release --bin project-lint
-    - ./target/release/project-lint lint --fix --dry-run
+    - ./target/release/project-lint lint --dry-run
     - ./target/release/project-lint logs --stats
   artifacts:
     when: always
@@ -961,7 +961,7 @@ security-scan:
     - lint
   script:
     - cargo build --release --bin project-lint
-    - ./target/release/project-lint lint --fix --dry-run
+    - ./target/release/project-lint lint --dry-run
     - |
       if ./target/release/project-lint logs --stats | grep -q "error"; then
         echo "Security issues found"
@@ -992,7 +992,7 @@ lint-merge-request:
       CHANGED_FILES=$(git diff --name-only $CI_MERGE_REQUEST_TARGET_BRANCH_NAME..HEAD)
       if [ -n "$CHANGED_FILES" ]; then
         echo "Changed files: $CHANGED_FILES"
-        ./target/release/project-lint lint --fix --dry-run
+        ./target/release/project-lint lint --dry-run
       else
         echo "No files changed"
       fi
@@ -1013,7 +1013,7 @@ scheduled-security-scan:
     - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
     - cargo build --release --bin project-lint
-    - ./target/release/project-lint lint --fix --dry-run
+    - ./target/release/project-lint lint --dry-run
     - |
       # Generate security report
       ./target/release/project-lint logs --stats > security-scan-report.txt
