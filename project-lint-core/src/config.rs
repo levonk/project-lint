@@ -114,6 +114,8 @@ pub struct ScannerConfig {
     #[serde(default)]
     pub ansible_lint: Option<AnsibleLintConfig>,
     #[serde(default)]
+    pub ansible_vars: Option<AnsibleVarsConfig>,
+    #[serde(default)]
     pub jinja_template: Option<JinjaTemplateConfig>,
     #[serde(default)]
     pub sql_migration: Option<SqlMigrationConfig>,
@@ -193,6 +195,32 @@ pub struct AnsibleLintConfig {
     /// When true, require `name:` on every task in playbooks.
     #[serde(default = "default_true")]
     pub require_task_names: bool,
+}
+
+/// `[scanner_config.ansible_vars]` — Ansible variable-wiring lint toggles.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AnsibleVarsConfig {
+    /// Command (shell form) that prints vault key names one per line.
+    /// Defaults to `<project>/scripts/view-vault.sh --keys` when present.
+    #[serde(default)]
+    pub vault_keys_command: Option<String>,
+    /// Reverse check: definitions never referenced anywhere. Default true.
+    #[serde(default = "default_true")]
+    pub check_reverse: bool,
+    /// Flag empty-default references (silent-noop class). Default true.
+    #[serde(default = "default_true")]
+    pub check_empty_default: bool,
+    /// Flag bare references with no default filter. Default true.
+    #[serde(default = "default_true")]
+    pub check_hard: bool,
+    /// Baseline file with known violations to suppress
+    /// (one `varname` or `rule:varname` per line).
+    /// Defaults to `.config/project-lint/ansible-vars-baseline.txt` when present.
+    #[serde(default)]
+    pub baseline_file: Option<String>,
+    /// Additional variable names to treat as always-defined.
+    #[serde(default)]
+    pub extra_magic: Vec<String>,
 }
 
 /// `[scanner_config.jinja_template]` — Jinja2 template (.j2/.jinja2) lint toggles.

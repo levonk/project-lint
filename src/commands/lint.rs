@@ -17,6 +17,7 @@ use project_lint_core::scanners::security::SecurityScanner;
 use project_lint_core::scanners::typescript::TypeScriptScanner;
 use project_lint_core::scanners::{
     agents_md::AgentsMdScanner, ansible_lint::AnsibleLintScanner,
+    ansible_vars::AnsibleVarsScanner,
     binary_validation::BinaryValidationScanner, ci_cd_parity::CiCdParityScanner,
     compose_lint::ComposeLintScanner, config_validation::ConfigValidationScanner,
     dependabot::DependabotScanner, dev_environment::DevEnvironmentScanner,
@@ -391,6 +392,26 @@ pub async fn run(project_path: &str, apply_fixes: bool, dry_run: bool) -> Result
             None => AnsibleLintScanner::with_exclusions(true, true, excluded),
         };
         perform_scanner_issues("Ansible", &scanner.scan(project_path)?, &mut issues);
+    }
+
+    if config.is_check_enabled("ansible_vars") {
+        debug!("Performing Ansible variable-wiring analysis");
+        let excluded = build_exclusions_from_config(&config);
+        let scanner = match &config.scanner_config.ansible_vars {
+            Some(c) => AnsibleVarsScanner::with_config(
+                c.vault_keys_command.clone(),
+                c.check_reverse,
+                c.check_empty_default,
+                c.check_hard,
+                c.baseline_file.clone(),
+                c.extra_magic.clone(),
+                excluded,
+            ),
+            None => AnsibleVarsScanner::with_config(
+                None, true, true, true, None, Vec::new(), excluded,
+            ),
+        };
+        perform_scanner_issues("AnsibleVars", &scanner.scan(project_path)?, &mut issues);
     }
 
     if config.is_check_enabled("jinja_template") {
