@@ -1,5 +1,6 @@
 pub mod agents_md;
 pub mod ansible_lint;
+pub mod ansible_vars;
 pub mod ast;
 pub mod binary_validation;
 pub mod ci_cd_parity;
