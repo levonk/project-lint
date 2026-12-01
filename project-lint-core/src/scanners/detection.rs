@@ -176,66 +176,85 @@ impl PatternDetector {
 }
 
 pub struct FunctionCallDetector {
-    rules: Vec<FunctionCallRule>,
+    rules: Vec<(FunctionCallRule, Vec<(String, Regex)>)>,
 }
 
 impl FunctionCallDetector {
     pub fn new(rules: Vec<FunctionCallRule>) -> Self {
+        let rules = rules
+            .into_iter()
+            .map(|rule| {
+                let function_patterns = rule
+                    .function_names
+                    .iter()
+                    .filter_map(|func_name| {
+                        // Match function calls: func_name followed by (. Compile
+                        // once at detector construction rather than once per line;
+                        // regex compilation dominates scans of even moderately
+                        // sized JavaScript files.
+                        let pattern = format!(r"\b{}\s*\(", regex::escape(func_name));
+                        Regex::new(&pattern)
+                            .ok()
+                            .map(|regex| (func_name.clone(), regex))
+                    })
+                    .collect();
+                (rule, function_patterns)
+            })
+            .collect();
         Self { rules }
     }
 
     /// Scan for function calls
     pub fn scan_file(&self, file_path: &Path) -> Result<Vec<DetectionIssue>, std::io::Error> {
         let content = fs::read_to_string(file_path)?;
+        Ok(self.scan_str(&content, file_path.to_string_lossy().as_ref()))
+    }
+
+    /// Scan an in-memory string for function-call matches.
+    pub fn scan_str(&self, content: &str, file_label: &str) -> Vec<DetectionIssue> {
         let mut issues = Vec::new();
 
-        for rule in &self.rules {
+        for (rule, function_patterns) in &self.rules {
             for (line_num, line) in content.lines().enumerate() {
-                for func_name in &rule.function_names {
-                    // Match function calls: func_name followed by (
-                    let pattern = format!(r"\b{}\s*\(", regex::escape(func_name));
-                    if let Ok(regex) = Regex::new(&pattern) {
-                        for cap in regex.captures_iter(line) {
-                            let matched_text = cap.get(0).unwrap().as_str().to_string();
-                            let column = cap.get(0).unwrap().start();
+                for (func_name, regex) in function_patterns {
+                    for cap in regex.captures_iter(line) {
+                        let matched_text = cap.get(0).unwrap().as_str().to_string();
+                        let column = cap.get(0).unwrap().start();
 
-                            let message = rule
-                                .message_template
+                        let message = rule
+                            .message_template
+                            .replace("{function}", func_name)
+                            .replace("{file}", file_label)
+                            .replace("{line}", &(line_num + 1).to_string())
+                            .replace("{column}", &column.to_string());
+
+                        let fix = rule.fix_template.as_ref().map(|template| {
+                            template
                                 .replace("{function}", func_name)
-                                .replace("{file}", file_path.to_string_lossy().as_ref())
-                                .replace("{line}", &(line_num + 1).to_string())
-                                .replace("{column}", &column.to_string());
+                                .replace("{file}", file_label)
+                        });
 
-                            let fix = rule.fix_template.as_ref().map(|template| {
-                                template
-                                    .replace("{function}", func_name)
-                                    .replace("{file}", file_path.to_string_lossy().as_ref())
-                            });
+                        issues.push(DetectionIssue {
+                            file: file_label.to_string(),
+                            line: line_num + 1,
+                            column,
+                            pattern_name: rule.name.clone(),
+                            matched_text: matched_text.clone(),
+                            message,
+                            severity: rule.severity.clone(),
+                            fix,
+                        });
 
-                            issues.push(DetectionIssue {
-                                file: file_path.to_string_lossy().to_string(),
-                                line: line_num + 1,
-                                column,
-                                pattern_name: rule.name.clone(),
-                                matched_text: matched_text.clone(),
-                                message,
-                                severity: rule.severity.clone(),
-                                fix,
-                            });
-
-                            debug!(
-                                "Function call '{}' found in {}: {}",
-                                rule.name,
-                                file_path.display(),
-                                matched_text
-                            );
-                        }
+                        debug!(
+                            "Function call '{}' found in {}: {}",
+                            rule.name, file_label, matched_text
+                        );
                     }
                 }
             }
         }
 
-        Ok(issues)
+        issues
     }
 
     /// Apply fixes to a file

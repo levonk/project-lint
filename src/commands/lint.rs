@@ -18,8 +18,7 @@ use project_lint_core::scanners::git::{check_branch_allowed, get_git_info};
 use project_lint_core::scanners::security::SecurityScanner;
 use project_lint_core::scanners::typescript::TypeScriptScanner;
 use project_lint_core::scanners::{
-    agents_md::AgentsMdScanner, ansible_lint::AnsibleLintScanner,
-    ansible_vars::AnsibleVarsScanner,
+    agents_md::AgentsMdScanner, ansible_lint::AnsibleLintScanner, ansible_vars::AnsibleVarsScanner,
     binary_validation::BinaryValidationScanner, ci_cd_parity::CiCdParityScanner,
     compose_lint::ComposeLintScanner, config_validation::ConfigValidationScanner,
     dependabot::DependabotScanner, dev_environment::DevEnvironmentScanner,
@@ -43,7 +42,12 @@ use project_lint_core::scanners::{
     yamllint_config::YamllintConfigScanner, ScannerIssue,
 };
 
-pub async fn run(project_path: &str, apply_fixes: bool, dry_run: bool) -> Result<()> {
+pub async fn run(
+    project_path: &str,
+    apply_fixes: bool,
+    dry_run: bool,
+    cli_disabled_checks: &[String],
+) -> Result<()> {
     info!("Running linting checks on project: {}", project_path);
 
     if apply_fixes && dry_run {
@@ -89,6 +93,8 @@ pub async fn run(project_path: &str, apply_fixes: bool, dry_run: bool) -> Result
     } else {
         debug!("No specific profiles activated");
     }
+
+    apply_disabled_checks_override(&mut config, cli_disabled_checks);
 
     // Centralized exclusion list shared by all file-tree traversals.
     let excluded = build_exclusions_from_config(&config);
@@ -418,9 +424,9 @@ pub async fn run(project_path: &str, apply_fixes: bool, dry_run: bool) -> Result
                 c.extra_magic.clone(),
                 excluded,
             ),
-            None => AnsibleVarsScanner::with_config(
-                None, true, true, true, None, Vec::new(), excluded,
-            ),
+            None => {
+                AnsibleVarsScanner::with_config(None, true, true, true, None, Vec::new(), excluded)
+            }
         };
         perform_scanner_issues("AnsibleVars", &scanner.scan(project_path)?, &mut issues);
     }
@@ -1013,6 +1019,41 @@ fn perform_file_naming_analysis(
     }
 
     Ok(())
+}
+
+/// Apply repeatable `--disable CHECK` CLI overrides after profile resolution.
+///
+/// Denylist mode only needs the disabled list, but allowlist mode activates
+/// checks through the repo config or profiles. Remove the check from those
+/// enable lists as well so the CLI override is deterministic in both modes.
+fn apply_disabled_checks_override(config: &mut Config, disabled_checks: &[String]) {
+    if disabled_checks.is_empty() {
+        return;
+    }
+
+    config
+        .rules
+        .enabled_checks
+        .retain(|check| !disabled_checks.contains(check));
+
+    for check in disabled_checks {
+        if !config.rules.disabled_checks.contains(check) {
+            config.rules.disabled_checks.push(check.clone());
+        }
+    }
+
+    for profile in &mut config.active_profiles {
+        if let Some(checks) = &mut profile.checks {
+            checks
+                .enable
+                .retain(|check| !disabled_checks.contains(check));
+            for check in disabled_checks {
+                if !checks.disable.contains(check) {
+                    checks.disable.push(check.clone());
+                }
+            }
+        }
+    }
 }
 
 /// Build the centralized exclusion list from the `[scanner_config.exclusion]`
@@ -1926,7 +1967,7 @@ async fn perform_dependency_analysis(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use project_lint_core::config::{CustomRule, ExecutionMode, RuleSeverity};
+    use project_lint_core::config::{CustomRule, ExecutionMode, RuleSeverity, RulesMode};
     use std::fs;
     use tempfile::TempDir;
 
@@ -1957,6 +1998,29 @@ mod tests {
     }
 
     #[test]
+    fn test_disabled_checks_override_works_in_denylist_mode() {
+        let mut config = Config::default();
+        assert!(config.is_check_enabled("git_sync"));
+
+        apply_disabled_checks_override(&mut config, &["git_sync".to_string()]);
+
+        assert!(!config.is_check_enabled("git_sync"));
+        assert!(config.is_check_enabled("security_analysis"));
+    }
+
+    #[test]
+    fn test_disabled_checks_override_works_in_allowlist_mode() {
+        let mut config = Config::default();
+        config.rules.mode = RulesMode::Allowlist;
+        config.rules.enabled_checks = vec!["git_sync".to_string(), "security_analysis".to_string()];
+
+        apply_disabled_checks_override(&mut config, &["git_sync".to_string()]);
+
+        assert!(!config.is_check_enabled("git_sync"));
+        assert!(config.is_check_enabled("security_analysis"));
+    }
+
+    #[test]
     fn test_exclude_patterns_exempt_d_ts() -> Result<()> {
         let dir = TempDir::new()?;
         fs::write(dir.path().join("types.d.ts"), "export {};\n")?;
@@ -1964,7 +2028,7 @@ mod tests {
 
         let rule = ban_ts_rule();
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // foo.ts should be flagged; types.d.ts should be exempt.
         assert_eq!(issues.len(), 1);
@@ -1982,7 +2046,7 @@ mod tests {
 
         let rule = ban_ts_rule();
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // Only bar.ts should be flagged.
         assert_eq!(issues.len(), 1);
@@ -2003,7 +2067,7 @@ mod tests {
         rule.disabled_if_path_exists = Some("next.config.*".to_string());
 
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // Next.js project: .ts ban is disabled entirely.
         assert!(
@@ -2024,7 +2088,7 @@ mod tests {
         rule.disabled_if_path_exists = Some("next.config.*".to_string());
 
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // No next.config -> rule active -> utils.ts flagged.
         assert_eq!(issues.len(), 1);
@@ -2044,7 +2108,7 @@ mod tests {
         rule.enabled_if_path_exists = Some("tsconfig.json".to_string());
 
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // Non-TS project (no tsconfig.json) -> rule not activated -> no issues.
         assert!(
@@ -2067,7 +2131,7 @@ mod tests {
         rule.enabled_if_path_exists = Some("tsconfig.json".to_string());
 
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // TS project -> rule active -> utils.ts flagged.
         assert_eq!(issues.len(), 1);
@@ -2089,7 +2153,7 @@ mod tests {
         rule.disabled_if_path_exists = Some("next.config.*".to_string());
 
         let mut issues = Vec::new();
-        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues)?;
+        check_custom_rule(&dir.path().to_string_lossy(), &rule, &mut issues, &[])?;
 
         // Both gates: enabled (tsconfig exists) AND disabled (next.config exists) -> disabled wins.
         assert!(
