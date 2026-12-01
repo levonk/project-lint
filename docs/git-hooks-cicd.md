@@ -28,6 +28,27 @@ project-lint install-hook --agent git-hooks --dir /path/to/repo/.git
 - **Behavior**: Blocks push if issues found
 - **Fix**: Run `project-lint lint --fix` to resolve
 
+### Commit-time performance policy
+
+The generated pre-commit hook disables checks that are network-facing, invoke
+external commands, or correlate state across the whole repository:
+
+- `git_sync` (runs `git fetch`)
+- `dependency_versions` (whole-tree dependency-manifest discovery and, when
+  implemented, registry checks)
+- `ansible_vars` (may invoke the vault-key helper command and performs
+  whole-tree variable correlation)
+- `binary_validation` (whole-tree size/hash analysis)
+- `magic_numbers` (whole-tree infrastructure correlation)
+
+Those checks still run in the generated pre-push hook and in CI. This keeps
+commit latency bounded while preserving full coverage before publication.
+Individual runs can use the repeatable CLI override directly, for example:
+
+```bash
+project-lint lint --dry-run --disable git_sync --disable ansible_vars
+```
+
 ### Hook Behavior
 
 ```bash

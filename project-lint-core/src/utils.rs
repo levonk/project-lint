@@ -169,8 +169,11 @@ pub fn build_exclusions(extra_excludes: &[String], allow_vendor: bool) -> Vec<St
 /// pattern used by existing scanners.
 ///
 /// Handles both single-segment exclusions (`target`, `node_modules`) and
-/// multi-segment exclusions (`.devbox/gen`). A path equals an exclusion or
-/// starts with `<exclusion>/`.
+/// multi-segment exclusions (`.devbox/gen`). Exclusions match at any depth:
+/// `node_modules` excludes both `node_modules/...` and
+/// `packages/app/node_modules/...`. This is important for monorepos and for
+/// nested virtualenvs/build output, which are dependency artifacts regardless
+/// of which package contains them.
 pub fn is_excluded_rel(rel: &str, excluded: &[String]) -> bool {
     let rel = rel.trim_start_matches("./");
     for ex in excluded {
@@ -178,11 +181,23 @@ pub fn is_excluded_rel(rel: &str, excluded: &[String]) -> bool {
         if ex.is_empty() {
             continue;
         }
-        if rel == ex || rel.starts_with(&format!("{}/", ex)) {
+        if contains_path_sequence(rel, ex) {
             return true;
         }
     }
     false
+}
+
+/// Returns true when `needle` occurs in `path` on `/` boundaries. The needle
+/// may itself contain slashes (`.devbox/gen`), in which case the whole segment
+/// sequence must match.
+fn contains_path_sequence(path: &str, needle: &str) -> bool {
+    path.match_indices(needle).any(|(start, _)| {
+        let end = start + needle.len();
+        let starts_at_boundary = start == 0 || path.as_bytes()[start - 1] == b'/';
+        let ends_at_boundary = end == path.len() || path.as_bytes()[end] == b'/';
+        starts_at_boundary && ends_at_boundary
+    })
 }
 
 /// Returns true if the `DirEntry`'s path relative to `root` is under one of
@@ -306,6 +321,20 @@ mod tests {
         assert!(is_excluded_rel("target/foo.rs", &excluded));
         assert!(is_excluded_rel("node_modules/pkg/package.json", &excluded));
         assert!(is_excluded_rel("target", &excluded));
+    }
+
+    #[test]
+    fn is_excluded_rel_matches_nested_single_segment() {
+        let excluded = build_exclusions(&[], false);
+        assert!(is_excluded_rel(
+            "packages/app/node_modules/pkg/package.json",
+            &excluded
+        ));
+        assert!(is_excluded_rel(
+            "services/worker/.venv/lib/python3.13/site-packages/pip.py",
+            &excluded
+        ));
+        assert!(is_excluded_rel("packages/app/target", &excluded));
     }
 
     #[test]

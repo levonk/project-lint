@@ -42,6 +42,9 @@ enum Commands {
         /// Show what would be fixed without making changes
         #[arg(long)]
         dry_run: bool,
+        /// Disable a check for this run; may be repeated
+        #[arg(long = "disable", value_name = "CHECK")]
+        disable: Vec<String>,
     },
     /// Watch for file changes and run linting automatically
     Watch {
@@ -85,9 +88,14 @@ async fn main() -> Result<()> {
         Commands::Init { force } => {
             commands::init::run(force).await?;
         }
-        Commands::Lint { path, fix, dry_run } => {
+        Commands::Lint {
+            path,
+            fix,
+            dry_run,
+            disable,
+        } => {
             let project_path = path.unwrap_or_else(|| ".".to_string());
-            commands::lint::run(&project_path, fix, dry_run).await?;
+            commands::lint::run(&project_path, fix, dry_run, &disable).await?;
         }
         Commands::Watch { path } => {
             let project_path = path.unwrap_or_else(|| ".".to_string());

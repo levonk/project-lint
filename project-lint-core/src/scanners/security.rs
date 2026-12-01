@@ -233,18 +233,25 @@ impl SecurityScanner {
             || file_name.ends_with(".go")
             || is_c_file;
 
+        // Read once and scan the same buffer with every detector. The
+        // detectors previously re-read the file for each rule group, multiplying
+        // disk IO in whole-tree scans.
+        let content = std::fs::read_to_string(file_path)?;
+        let file_label = file_path.to_string_lossy();
+        let file_label = file_label.as_ref();
+
         // Always scan for credentials
-        all_issues.extend(self.credentials_detector.scan_file(file_path)?);
+        all_issues.extend(self.credentials_detector.scan_str(&content, file_label));
 
         // Scan for insecure crypto
-        all_issues.extend(self.crypto_detector.scan_file(file_path)?);
+        all_issues.extend(self.crypto_detector.scan_str(&content, file_label));
 
         // Scan for certificates
-        all_issues.extend(self.certificate_detector.scan_file(file_path)?);
+        all_issues.extend(self.certificate_detector.scan_str(&content, file_label));
 
         // Only scan C files for unsafe functions
         if is_c_file {
-            all_issues.extend(self.c_functions_detector.scan_file(file_path)?);
+            all_issues.extend(self.c_functions_detector.scan_str(&content, file_label));
         }
 
         Ok(all_issues)

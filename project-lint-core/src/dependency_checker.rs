@@ -1,9 +1,7 @@
-use crate::utils::Result;
-use colored::Colorize;
+use crate::utils::{build_exclusions, walk_project, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use tracing::{debug, info, warn};
-use walkdir::WalkDir;
+use tracing::debug;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum VersionType {
@@ -35,32 +33,24 @@ impl DependencyChecker {
 
     pub async fn check_dependencies(&self, project_path: &str) -> Result<Vec<OutdatedDependency>> {
         let mut outdated_deps = Vec::new();
+        let root = Path::new(project_path);
+        let excluded = build_exclusions(&[], false);
 
-        // Check npm packages
-        outdated_deps.extend(self.check_npm_packages(project_path).await?);
-        // Check cargo dependencies
-        outdated_deps.extend(self.check_cargo_dependencies(project_path).await?);
-
-        Ok(outdated_deps)
-    }
-
-    async fn check_npm_packages(&self, project_path: &str) -> Result<Vec<OutdatedDependency>> {
-        let mut outdated = Vec::new();
-
-        for entry in WalkDir::new(project_path)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-        {
+        for entry in walk_project(root, &excluded, usize::MAX).filter(|e| e.file_type().is_file()) {
             let path = entry.path();
-            if path.file_name() == Some(std::ffi::OsStr::new("package.json")) {
+            let file_name = path.file_name();
+            if file_name == Some(std::ffi::OsStr::new("package.json")) {
                 if let Ok(deps) = self.check_npm_file(path).await {
-                    outdated.extend(deps);
+                    outdated_deps.extend(deps);
+                }
+            } else if file_name == Some(std::ffi::OsStr::new("Cargo.toml")) {
+                if let Ok(deps) = self.check_cargo_file(path).await {
+                    outdated_deps.extend(deps);
                 }
             }
         }
 
-        Ok(outdated)
+        Ok(outdated_deps)
     }
 
     async fn check_npm_file(&self, package_json_path: &Path) -> Result<Vec<OutdatedDependency>> {
@@ -68,28 +58,6 @@ impl DependencyChecker {
 
         // For now, just return empty - we'll implement the actual checking later
         debug!("Checking npm file: {}", package_json_path.display());
-
-        Ok(outdated)
-    }
-
-    async fn check_cargo_dependencies(
-        &self,
-        project_path: &str,
-    ) -> Result<Vec<OutdatedDependency>> {
-        let mut outdated = Vec::new();
-
-        for entry in WalkDir::new(project_path)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-        {
-            let path = entry.path();
-            if path.file_name() == Some(std::ffi::OsStr::new("Cargo.toml")) {
-                if let Ok(deps) = self.check_cargo_file(path).await {
-                    outdated.extend(deps);
-                }
-            }
-        }
 
         Ok(outdated)
     }

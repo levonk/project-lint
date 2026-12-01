@@ -209,14 +209,17 @@ impl TypeScriptScanner {
     ) -> Result<Vec<DetectionIssue>, Box<dyn std::error::Error>> {
         let mut all_issues = Vec::new();
         let file_name = file_path.file_name().unwrap_or_default().to_string_lossy();
+        let content = std::fs::read_to_string(file_path)?;
+        let file_label = file_path.to_string_lossy();
+        let file_label = file_label.as_ref();
 
         // Check file extensions
-        all_issues.extend(self.file_extension_detector.scan_file(file_path)?);
+        all_issues.extend(self.file_extension_detector.scan_str(&content, file_label));
 
         // Check for path aliases in tsconfig.json and package.json
         if file_name == "tsconfig.json" || file_name == "package.json" {
-            all_issues.extend(self.path_alias_detector.scan_file(file_path)?);
-            all_issues.extend(self.eslint_config_detector.scan_file(file_path)?);
+            all_issues.extend(self.path_alias_detector.scan_str(&content, file_label));
+            all_issues.extend(self.eslint_config_detector.scan_str(&content, file_label));
         }
 
         // Check module system violations in TypeScript/JavaScript files
@@ -230,9 +233,12 @@ impl TypeScriptScanner {
             || file_name.ends_with(".jsx");
 
         if is_ts_file {
-            all_issues.extend(self.module_system_detector.scan_file(file_path)?);
-            all_issues.extend(self.code_style_detector.scan_file(file_path)?);
-            all_issues.extend(self.package_structure_detector.scan_file(file_path)?);
+            all_issues.extend(self.module_system_detector.scan_str(&content, file_label));
+            all_issues.extend(self.code_style_detector.scan_str(&content, file_label));
+            all_issues.extend(
+                self.package_structure_detector
+                    .scan_str(&content, file_label),
+            );
         }
 
         // Check test files
@@ -242,7 +248,7 @@ impl TypeScriptScanner {
             || file_name.ends_with(".spec.ts")
             || file_name.ends_with(".spec.mts")
         {
-            all_issues.extend(self.test_file_detector.scan_file(file_path)?);
+            all_issues.extend(self.test_file_detector.scan_str(&content, file_label));
         }
 
         Ok(all_issues)

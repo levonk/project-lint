@@ -712,8 +712,14 @@ if [ -z "$STAGED_FILES" ]; then
     exit 0
 fi
 
-# Run project-lint
-"$PROJECT_LINT_BIN" lint --dry-run
+# Run project-lint. Network-facing and whole-repository correlation checks
+# are deferred to pre-push/CI so commit latency stays bounded.
+"$PROJECT_LINT_BIN" lint --dry-run \
+  --disable git_sync \
+  --disable dependency_versions \
+  --disable ansible_vars \
+  --disable binary_validation \
+  --disable magic_numbers
 LINT_EXIT_CODE=$?
 
 if [ $LINT_EXIT_CODE -ne 0 ]; then
@@ -1317,6 +1323,14 @@ mod tests {
         assert!(
             pc_content.contains("Worktree isolation"),
             "pre-commit must contain the worktree isolation gate"
+        );
+        assert!(
+            pc_content.contains("--disable git_sync"),
+            "pre-commit must disable network-facing git sync checks"
+        );
+        assert!(
+            pc_content.contains("--disable ansible_vars"),
+            "pre-commit must disable external-command-backed Ansible correlation"
         );
 
         // Pre-push hook also has the worktree gate.
